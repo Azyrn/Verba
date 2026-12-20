@@ -1,6 +1,8 @@
 {
   "$schema": "https://unpkg.com/wrangler@4.139.0/config-schema.json",
   "name": "verba-translate",
+  // Verba's own Cloudflare account; Scanly runs on a different one.
+  "account_id": "0989ad028e576c0d7b02f352ed35f452",
   "main": "src/index.ts",
   "compatibility_date": "2026-09-20",
   "observability": { "enabled": true },
