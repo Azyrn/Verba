@@ -17,7 +17,7 @@ val localProperties = Properties().apply {
 android {
     namespace = "com.skeler.verba"
     compileSdk {
-        version = release(37)
+        version = release(37) { minorApiLevel = 2 }
     }
 
     defaultConfig {
@@ -100,6 +100,11 @@ androidComponents {
             }
         }
     }
+}
+
+// Hilt 2.61's Java processor still resolves a metadata reader for Kotlin 2.3.
+configurations.matching { it.name.startsWith("hiltAnnotationProcessor") }.configureEach {
+    resolutionStrategy.force("org.jetbrains.kotlin:kotlin-metadata-jvm:${libs.versions.kotlin.get()}")
 }
 
 dependencies {
