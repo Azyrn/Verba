@@ -5,6 +5,7 @@
   "account_id": "0989ad028e576c0d7b02f352ed35f452",
   "main": "src/index.ts",
   "compatibility_date": "2026-09-20",
+  "compatibility_flags": ["enable_request_signal"],
   "observability": { "enabled": true },
   // Per-client-IP guard so a leaked app token can't drain the Fireworks balance.
   "ratelimits": [

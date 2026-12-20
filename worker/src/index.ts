@@ -61,6 +61,8 @@ async function translate(request: Request, env: Env): Promise<Response> {
   const body = parse(await request.json().catch(() => null));
   if (typeof body === "string") return error(body === "too_long" ? 413 : 400, body);
 
+  // Installed versions without SSE support still expect a single JSON response.
+  const stream = request.headers.get("Accept") === "text/event-stream";
   let upstream: Response;
   try {
     upstream = await fetch(FIREWORKS_URL, {
@@ -83,9 +85,9 @@ async function translate(request: Request, env: Env): Promise<Response> {
         // Room for the translation to run longer than the source (e.g. into
         // a wordier script), without leaving the model an open-ended budget.
         max_tokens: Math.min(8192, body.text.length * 2 + 256),
-        stream: false,
+        stream,
       }),
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]),
     });
   } catch {
     return error(504, "upstream_unreachable");
@@ -94,6 +96,14 @@ async function translate(request: Request, env: Env): Promise<Response> {
   if (!upstream.ok) {
     console.error("fireworks", upstream.status, (await upstream.text()).slice(0, 300));
     return error(upstream.status === 402 || upstream.status === 429 ? 429 : 502, "upstream_error");
+  }
+  if (stream) {
+    return new Response(upstream.body, {
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-store, no-transform",
+      },
+    });
   }
   const completion = await upstream.json<{
     choices?: { message?: { content?: string } }[];

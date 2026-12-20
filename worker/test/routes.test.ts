@@ -1,5 +1,6 @@
-import { exports } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { env, exports } from "cloudflare:workers";
+import { describe, expect, it, vi } from "vitest";
+import worker from "../src/index";
 
 const auth = { Authorization: "Bearer test-token" };
 
@@ -38,5 +39,47 @@ describe("existing routes", () => {
 
   it("answers unknown paths with 404", async () => {
     expect((await post("/nope", {})).status).toBe(404);
+  });
+});
+
+describe("translation transport", () => {
+  function translate(accept: string) {
+    return worker.fetch(new Request("https://verba.test/", {
+      method: "POST",
+      headers: { ...auth, Accept: accept },
+      body: JSON.stringify({ text: "Hello", target: "Spanish" }),
+    }), env);
+  }
+
+  it("relays SSE without waiting for the upstream body to close", async () => {
+    const { readable, writable } = new TransformStream();
+    const writer = writable.getWriter();
+    const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(readable));
+    try {
+      const response = await translate("text/event-stream");
+      const init = upstream.mock.calls[0][1]!;
+      expect(JSON.parse(String(init.body))).toMatchObject({ stream: true });
+      expect(response.headers.get("Content-Type")).toContain("text/event-stream");
+      const reader = response.body!.getReader();
+      const event = 'data: {"choices":[{"delta":{"content":"Hola"}}]}\n\n';
+      const [first] = await Promise.all([reader.read(), writer.write(new TextEncoder().encode(event))]);
+      expect(new TextDecoder().decode(first.value)).toBe(event);
+      await writer.close();
+    } finally {
+      upstream.mockRestore();
+    }
+  });
+
+  it("keeps the existing JSON response for installed clients", async () => {
+    const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({ choices: [{ message: { content: " Hola " } }] }),
+    );
+    try {
+      const response = await translate("*/*");
+      expect(JSON.parse(String(upstream.mock.calls[0][1]!.body)).stream).toBe(false);
+      expect(await response.json()).toEqual({ translation: "Hola" });
+    } finally {
+      upstream.mockRestore();
+    }
   });
 });
