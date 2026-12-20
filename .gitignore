@@ -10,6 +10,14 @@
 .cxx
 local.properties
 
+# Keep Android signing material local.
+*.[jJ][kK][sS]
+*.[kK][eE][yY][sS][tT][oO][rR][eE]
+*.p12
+*.pfx
+keystore.properties
+signing.properties
+
 # Release build artifacts (published via GitHub Releases, not git)
 /app/release/
 
