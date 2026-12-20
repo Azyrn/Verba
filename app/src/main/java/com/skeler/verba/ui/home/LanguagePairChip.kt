@@ -75,9 +75,8 @@ fun LanguagePairChip(
     )
     val swapLabel = stringResource(R.string.swap_languages)
 
-    // Animatable.value is state-backed, so the tint tracks the swap frame by frame.
     val glyphColor by animateColorAsState(
-        targetValue = if (swapProgress.value > 0f) MaterialTheme.colorScheme.primary
+        targetValue = if (swapProgress.isRunning) MaterialTheme.colorScheme.primary
         else MaterialTheme.colorScheme.onSurfaceVariant,
         animationSpec = motion.fastEffectsSpec(),
         label = "swapGlyphColor",

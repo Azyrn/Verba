@@ -1,7 +1,5 @@
 package com.skeler.verba.ui.settings
 
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -55,7 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -151,7 +149,7 @@ fun SettingsScreen(
             targetState = route,
             transitionSpec = {
                 val forward = targetState != SettingsRoute.Hub
-                axisEnter(fromLeading = !forward) togetherWith axisExit(toLeading = forward)
+                (axisEnter(fromLeading = !forward) togetherWith axisExit(toLeading = forward)).using(null)
             },
             label = "settingsRoute",
         ) { target ->
@@ -299,24 +297,23 @@ private fun SettingsHub(
 
         Spacer(Modifier.height(24.dp))
 
-        val context = LocalContext.current
-        fun open(url: String) {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        }
+        val links = LocalUriHandler.current
+        val sourceUrl = stringResource(R.string.about_source_url)
+        val telegramUrl = stringResource(R.string.about_telegram_url)
         SectionLabel(stringResource(R.string.settings_section_about))
         SettingsCard {
             AboutRow(
                 icon = painterResource(R.drawable.ic_github),
                 title = stringResource(R.string.about_source_title),
                 subtitle = stringResource(R.string.about_source_subtitle),
-                onClick = { open(context.getString(R.string.about_source_url)) },
+                onClick = { links.openUri(sourceUrl) },
             )
             RowDivider()
             AboutRow(
                 icon = painterResource(R.drawable.ic_telegram),
                 title = stringResource(R.string.about_telegram_title),
                 subtitle = stringResource(R.string.about_telegram_subtitle),
-                onClick = { open(context.getString(R.string.about_telegram_url)) },
+                onClick = { links.openUri(telegramUrl) },
             )
         }
 

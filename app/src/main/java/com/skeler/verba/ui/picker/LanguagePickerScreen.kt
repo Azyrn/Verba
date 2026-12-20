@@ -23,6 +23,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
@@ -50,13 +54,14 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.skeler.verba.R
 import com.skeler.verba.model.Language
 import com.skeler.verba.model.LanguagePair
 import com.skeler.verba.model.LanguageSide
 import com.skeler.verba.model.Languages
-import com.skeler.verba.ui.SHEET_ENTER_MILLIS
+import com.skeler.verba.ui.theme.TRANSITION_MS
 import kotlinx.coroutines.delay
 
 /**
@@ -71,7 +76,8 @@ fun LanguagePickerScreen(
     onClose: () -> Unit,
 ) {
     var side by rememberSaveable { mutableStateOf(initialSide) }
-    var query by rememberSaveable { mutableStateOf("") }
+    val search = rememberTextFieldState()
+    val query = search.text.toString()
 
     val results = remember(query) { Languages.search(query) }
     val current = if (side == LanguageSide.SOURCE) pair.source else pair.target
@@ -81,7 +87,7 @@ fun LanguagePickerScreen(
     // frames. Let the sheet land first, then summon the keyboard.
     val searchFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
-        delay(SHEET_ENTER_MILLIS + 50)
+        delay(TRANSITION_MS.toLong())
         searchFocus.requestFocus()
     }
 
@@ -119,8 +125,7 @@ fun LanguagePickerScreen(
                 Spacer(Modifier.height(16.dp))
 
                 SearchField(
-                    query = query,
-                    onQueryChange = { query = it },
+                    search = search,
                     focusRequester = searchFocus,
                     modifier = Modifier.padding(horizontal = 20.dp),
                 )
@@ -194,7 +199,7 @@ private fun SideToggle(
             }
             Box(
                 Modifier
-                    .offset(x = tabWidth * indicatorOffset)
+                    .offset { IntOffset((tabWidth * indicatorOffset).roundToPx(), 0) }
                     .size(width = tabWidth, height = 2.dp)
                     .padding(horizontal = 24.dp)
                     .clip(RoundedCornerShape(50))
@@ -239,8 +244,7 @@ private fun SideTab(
 
 @Composable
 private fun SearchField(
-    query: String,
-    onQueryChange: (String) -> Unit,
+    search: TextFieldState,
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
@@ -263,18 +267,17 @@ private fun SearchField(
             modifier = Modifier.size(20.dp),
         )
         BasicTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            singleLine = true,
+            state = search,
+            lineLimits = TextFieldLineLimits.SingleLine,
             textStyle = textStyle,
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             modifier = Modifier
                 .weight(1f)
                 .focusRequester(focusRequester),
-            decorationBox = { innerTextField ->
+            decorator = { innerTextField ->
                 Box {
-                    if (query.isEmpty()) {
+                    if (search.text.isEmpty()) {
                         Text(
                             text = stringResource(R.string.picker_search_hint),
                             style = textStyle,
@@ -285,7 +288,7 @@ private fun SearchField(
                 }
             },
         )
-        if (query.isNotEmpty()) {
+        if (search.text.isNotEmpty()) {
             Icon(
                 imageVector = Icons.Rounded.Close,
                 contentDescription = stringResource(R.string.picker_search_clear),
@@ -293,7 +296,7 @@ private fun SearchField(
                 modifier = Modifier
                     .size(20.dp)
                     .clip(RoundedCornerShape(50))
-                    .clickable { onQueryChange("") },
+                    .clickable { search.clearText() },
             )
         }
     }

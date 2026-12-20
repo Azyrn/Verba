@@ -1,7 +1,6 @@
 package com.skeler.verba.ui.saved
 
 import android.content.ClipData
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -104,7 +103,6 @@ fun SavedScreen(
                     SavedCard(
                         entry = entry,
                         onDelete = { viewModel.remove(entry) },
-                        modifier = Modifier.animateContentSize(),
                     )
                 }
             }

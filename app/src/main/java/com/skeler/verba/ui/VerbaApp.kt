@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -26,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.skeler.verba.model.LanguageSide
+import com.skeler.verba.ui.theme.TRANSITION_MS
 import com.skeler.verba.ui.home.HomeScreen
 import com.skeler.verba.ui.home.HomeViewModel
 import com.skeler.verba.ui.picker.LanguagePickerScreen
@@ -33,7 +33,6 @@ import com.skeler.verba.ui.saved.SavedScreen
 import com.skeler.verba.ui.saved.SavedViewModel
 import com.skeler.verba.ui.settings.SettingsScreen
 import com.skeler.verba.ui.settings.SettingsViewModel
-import kotlin.math.pow
 
 sealed interface Screen {
     data object Home : Screen
@@ -62,39 +61,21 @@ private val ScreenSaver = Saver<Screen, String>(
     },
 )
 
-// Shared-axis X, ported from Scanly: screens travel a fraction of the width
-// from the edge with a fade-through — the incoming fade is delayed so the two
-// screens never blend into a double exposure. EaseOutExpo lands them softly.
-private val EaseOutExpo = Easing { fraction ->
-    if (fraction == 1f) 1f else 1f - 2f.pow(-10f * fraction)
-}
+// Short fade-through shared by top-level screens and settings details.
+private fun axisDistance(fullWidth: Int): Int = (fullWidth * 0.12f).toInt()
 
-private const val AXIS_DURATION_MS = 350
-private const val FADE_IN_DURATION_MS = 250
-private const val FADE_IN_DELAY_MS = 60
-private const val FADE_OUT_DURATION_MS = 140
-private const val AXIS_DISTANCE_FRACTION = 0.30f
-
-/** How long a screen takes to finish arriving. */
-internal const val SHEET_ENTER_MILLIS: Long = AXIS_DURATION_MS.toLong()
-
-private fun axisDistance(fullWidth: Int): Int =
-    (fullWidth * AXIS_DISTANCE_FRACTION).toInt()
-
-// internal, not private: Settings reuses this exact transition for its own
-// hub → detail navigation, so the two nesting levels feel like one language.
 internal fun axisEnter(fromLeading: Boolean): EnterTransition = slideInHorizontally(
-    animationSpec = tween(AXIS_DURATION_MS, easing = EaseOutExpo),
+    animationSpec = tween(TRANSITION_MS, easing = LinearOutSlowInEasing),
     initialOffsetX = { if (fromLeading) -axisDistance(it) else axisDistance(it) },
 ) + fadeIn(
-    animationSpec = tween(FADE_IN_DURATION_MS, delayMillis = FADE_IN_DELAY_MS, easing = LinearOutSlowInEasing),
+    animationSpec = tween(100, delayMillis = 50, easing = LinearOutSlowInEasing),
 )
 
 internal fun axisExit(toLeading: Boolean): ExitTransition = slideOutHorizontally(
-    animationSpec = tween(AXIS_DURATION_MS, easing = EaseOutExpo),
+    animationSpec = tween(TRANSITION_MS, easing = LinearOutSlowInEasing),
     targetOffsetX = { if (toLeading) -axisDistance(it) else axisDistance(it) },
 ) + fadeOut(
-    animationSpec = tween(FADE_OUT_DURATION_MS, easing = FastOutLinearInEasing),
+    animationSpec = tween(70, easing = FastOutLinearInEasing),
 )
 
 @Composable
@@ -122,7 +103,7 @@ fun VerbaApp() {
             // Forward: picker/settings arrive from the trailing edge while
             // home recedes toward the leading one. Back mirrors it exactly.
             val forward = targetState != Screen.Home
-            axisEnter(fromLeading = !forward) togetherWith axisExit(toLeading = forward)
+            (axisEnter(fromLeading = !forward) togetherWith axisExit(toLeading = forward)).using(null)
         },
         label = "screens",
         modifier = Modifier

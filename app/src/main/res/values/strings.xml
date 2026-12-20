@@ -15,7 +15,6 @@
     <string name="settings_open">Open settings</string>
     <string name="pair_chip_description">%1$s to %2$s. Opens the language picker.</string>
     <string name="swap_languages">Swap languages</string>
-    <string name="result_region">Translation</string>
 
     <!-- Result actions -->
     <string name="action_copy">Copy translation</string>
