@@ -1,6 +1,9 @@
 package com.skeler.verba.ui.home
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.skeler.verba.R
@@ -23,26 +26,26 @@ import com.skeler.verba.model.VerbaModel
 import com.skeler.verba.model.VerbaModels
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** What the result pane is showing. Previous text is kept so a reload never blanks the screen. */
 sealed interface TranslationUiState {
     data object Empty : TranslationUiState
-    data class Loading(val previous: String?) : TranslationUiState
-    data class Success(val text: String) : TranslationUiState
-    data class Error(val error: TranslationError, val previous: String?) : TranslationUiState
+    data class Loading(val previous: Answer?) : TranslationUiState
+    data class Answer(val text: String, val sourceLength: Int, val complete: Boolean) : TranslationUiState
+    data class Error(val error: TranslationError) : TranslationUiState
 }
 
 /** The mic button: idle, listening, or waiting on the transcript. */
@@ -84,8 +87,10 @@ class HomeViewModel @Inject constructor(
     private var noticeJob: Job? = null
     private var speechJob: Job? = null
 
-    private val _input = MutableStateFlow("")
-    val input: StateFlow<String> = _input.asStateFlow()
+    val input = TextFieldState()
+    private val submitted = MutableStateFlow<String?>(null)
+    private val _translation = MutableStateFlow<TranslationUiState>(TranslationUiState.Empty)
+    val translation = _translation.asStateFlow()
 
     val pair: StateFlow<LanguagePair> = settings.languagePair
         .stateIn(viewModelScope, SharingStarted.Eagerly, LanguagePair.Default)
@@ -95,9 +100,6 @@ class HomeViewModel @Inject constructor(
 
     private val retryTicker = MutableStateFlow(0)
 
-    /** Last successful translation, kept visible under loading and error states. */
-    private var lastTranslation: String? = null
-
     private data class TranslationRequest(
         val text: String,
         val pair: LanguagePair,
@@ -106,55 +108,40 @@ class HomeViewModel @Inject constructor(
         val paused: Boolean,
     )
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val translation: StateFlow<TranslationUiState> = combine(
-        _input,
-        settings.languagePair,
-        settings.model,
-        retryTicker,
-        liveDictating,
-    ) { text, pair, model, attempt, paused ->
-        TranslationRequest(text.trim(), pair, model, attempt, paused)
-    }
-        .distinctUntilChanged()
-        .transformLatest { request ->
-            // Mid-dictation text changes every half second; the screen keeps
-            // what it has until the transcript is complete.
-            if (request.paused) return@transformLatest
-            if (request.text.isEmpty()) {
-                lastTranslation = null
-                emit(TranslationUiState.Empty)
-                return@transformLatest
-            }
-            emit(TranslationUiState.Loading(lastTranslation))
-            // Debounce: typing cancels the pending request before it fires.
-            delay(DEBOUNCE_MILLIS)
-            when (
-                val outcome = repository.translate(
-                    text = request.text,
-                    source = request.pair.source,
-                    target = request.pair.target,
-                    model = request.model,
-                )
-            ) {
-                is TranslationOutcome.Success -> {
-                    lastTranslation = outcome.text
-                    emit(TranslationUiState.Success(outcome.text))
-                }
-                is TranslationOutcome.Failure -> {
-                    emit(TranslationUiState.Error(outcome.error, lastTranslation))
-                }
-            }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TranslationUiState.Empty)
-
     init {
-        // Read-aloud belongs to the translation on screen: once that's cleared,
-        // edited or replaced, its stop button is gone, so the voice stops too.
         viewModelScope.launch {
-            translation.collect { state ->
-                val reading = _speech.value ?: return@collect
-                if ((state as? TranslationUiState.Success)?.text != reading.text) stopSpeaking()
+            var previous: TranslationUiState.Answer? = null
+            combine(
+                snapshotFlow { input.text.toString().trim() },
+                pair, model, retryTicker, liveDictating,
+                ::TranslationRequest,
+            ).distinctUntilChanged().collectLatest { request ->
+                if (submitted.value != request.text) submitted.value = null
+                if (request.paused) return@collectLatest
+                if (_speech.value != null) stopSpeaking()
+                if (request.text.isEmpty()) {
+                    previous = null
+                    _translation.value = TranslationUiState.Empty
+                    return@collectLatest
+                }
+                _translation.value = TranslationUiState.Loading(previous)
+                // Debounce inside collectLatest so edits cancel the HTTP call immediately.
+                // IME and focus loss can release only this wait, never restart a running call.
+                withTimeoutOrNull(INPUT_PAUSE_MS) { submitted.first { it == request.text } }
+                submitted.value = null
+                repository.translate(
+                    request.text, request.pair.source, request.pair.target, request.model,
+                ).collect { outcome ->
+                    _translation.value = when (outcome) {
+                        is TranslationOutcome.Partial -> TranslationUiState.Answer(
+                            outcome.text, request.text.length, complete = false,
+                        )
+                        is TranslationOutcome.Success -> TranslationUiState.Answer(
+                            outcome.text, request.text.length, complete = true,
+                        ).also { previous = it }
+                        is TranslationOutcome.Failure -> TranslationUiState.Error(outcome.error)
+                    }
+                }
             }
         }
     }
@@ -164,30 +151,27 @@ class HomeViewModel @Inject constructor(
         translation,
         savedTranslations.saved,
     ) { state, saved ->
-        val entry = (state as? TranslationUiState.Success)?.let(::entryFor)
+        val entry = (state as? TranslationUiState.Answer)?.takeIf { it.complete }?.let(::entryFor)
         entry != null && saved.any { it.matches(entry) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     fun toggleSave() {
-        val state = translation.value as? TranslationUiState.Success ?: return
+        val state = translation.value as? TranslationUiState.Answer ?: return
+        if (!state.complete) return
         val entry = entryFor(state)
         viewModelScope.launch { savedTranslations.toggle(entry) }
     }
 
-    private fun entryFor(state: TranslationUiState.Success) = SavedTranslation(
-        sourceText = _input.value.trim(),
+    private fun entryFor(state: TranslationUiState.Answer) = SavedTranslation(
+        sourceText = input.text.toString().trim(),
         translatedText = state.text,
         sourceCode = pair.value.source.code,
         targetCode = pair.value.target.code,
         savedAtEpochMs = System.currentTimeMillis(),
     )
 
-    fun onInputChange(text: String) {
-        _input.value = text
-    }
-
-    fun clearInput() {
-        _input.value = ""
+    fun submit() {
+        submitted.value = input.text.toString().trim()
     }
 
     fun retry() {
@@ -232,12 +216,12 @@ class HomeViewModel @Inject constructor(
 
     /** Words go into the input as they're recognised, after any text already there. */
     private fun startLive(): Boolean {
-        val before = _input.value.trimEnd()
+        val before = input.text.toString().trimEnd()
         liveBase = before
         liveDictating.value = true
         return live.start(
             language = pair.value.source,
-            onText = { text -> _input.value = joinInput(before, text) },
+            onText = { text -> input.setTextAndPlaceCursorAtEnd(joinInput(before, text)) },
             onLimit = ::stopRecording,
             onError = {
                 live.cancel()
@@ -261,7 +245,9 @@ class HomeViewModel @Inject constructor(
         _voiceInput.value = VoiceInputState.Transcribing
         viewModelScope.launch {
             when (val outcome = voice.transcribe(audio, pair.value.source)) {
-                is VoiceOutcome.Success -> _input.value = joinInput(_input.value, outcome.value)
+                is VoiceOutcome.Success -> input.setTextAndPlaceCursorAtEnd(
+                    joinInput(input.text.toString(), outcome.value),
+                )
                 is VoiceOutcome.Failure -> notify(
                     if (outcome.error == TranslationError.EMPTY_RESPONSE) R.string.voice_heard_nothing
                     else R.string.voice_transcribe_failed,
@@ -274,12 +260,14 @@ class HomeViewModel @Inject constructor(
     private fun stopLive() {
         _voiceInput.value = VoiceInputState.Transcribing
         // What's in the input now is the text from before plus the live words.
-        val shown = _input.value
+        val shown = input.text.toString()
         viewModelScope.launch {
             when (val outcome = live.finish()) {
-                is VoiceOutcome.Success -> _input.value = joinInput(liveBase, outcome.value)
+                is VoiceOutcome.Success -> input.setTextAndPlaceCursorAtEnd(
+                    joinInput(liveBase, outcome.value),
+                )
                 is VoiceOutcome.Failure -> {
-                    _input.value = shown
+                    input.setTextAndPlaceCursorAtEnd(shown)
                     notify(
                         if (outcome.error == TranslationError.EMPTY_RESPONSE) R.string.voice_heard_nothing
                         else R.string.voice_transcribe_failed,
@@ -339,7 +327,7 @@ class HomeViewModel @Inject constructor(
     }
 
     private companion object {
-        const val DEBOUNCE_MILLIS = 400L
+        const val INPUT_PAUSE_MS = 500L
         const val NOTICE_MILLIS = 3_000L
     }
 }

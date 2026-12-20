@@ -12,8 +12,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +33,11 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Settings
@@ -45,7 +48,8 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +57,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.core.content.ContextCompat
@@ -60,9 +66,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import com.skeler.verba.R
 import com.skeler.verba.model.LanguagePair
@@ -80,10 +84,10 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun HomeScreen(
-    input: String,
+    input: TextFieldState,
     pair: LanguagePair,
     model: VerbaModel,
-    translation: TranslationUiState,
+    translation: State<TranslationUiState>,
     isSaved: Boolean,
     voiceInput: VoiceInputState,
     voiceNotice: Int?,
@@ -93,8 +97,7 @@ fun HomeScreen(
     onStopRecording: () -> Unit,
     onMicDenied: () -> Unit,
     onToggleSpeak: (String) -> Unit,
-    onInputChange: (String) -> Unit,
-    onClearInput: () -> Unit,
+    onSubmit: () -> Unit,
     onSwapLanguages: () -> Unit,
     onRetry: () -> Unit,
     onOpenPicker: (LanguageSide) -> Unit,
@@ -144,23 +147,25 @@ fun HomeScreen(
             }
             // Up here rather than beside the input, so pasted text gets the
             // input's full width to read in.
-            PasteButton(onPaste = onInputChange)
+            PasteButton(onPaste = input::setTextAndPlaceCursorAtEnd)
         }
 
         Spacer(Modifier.height(18.dp))
 
+        val waiting by remember(translation) {
+            derivedStateOf { translation.value is TranslationUiState.Loading }
+        }
         SourceInput(
             input = input,
-            isTranslating = translation is TranslationUiState.Loading,
+            isTranslating = waiting,
             voiceInput = voiceInput,
-            onInputChange = onInputChange,
-            onClearInput = onClearInput,
+            onSubmit = onSubmit,
             onStartRecording = onStartRecording,
             onStopRecording = onStopRecording,
             onMicDenied = onMicDenied,
         )
 
-        AnimatedVisibility(visible = voiceNotice != null, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(visible = voiceNotice != null, enter = fadeIn(tween(100)), exit = fadeOut(tween(80))) {
             // Keep the last message through the fade-out rather than blanking it.
             var shown by remember { mutableStateOf(voiceNotice) }
             if (voiceNotice != null) shown = voiceNotice
@@ -231,45 +236,43 @@ private fun ModelIndicator(model: VerbaModel, onClick: () -> Unit) {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SourceInput(
-    input: String,
+    input: TextFieldState,
     isTranslating: Boolean,
     voiceInput: VoiceInputState,
-    onInputChange: (String) -> Unit,
-    onClearInput: () -> Unit,
+    onSubmit: () -> Unit,
     onStartRecording: () -> Unit,
     onStopRecording: () -> Unit,
     onMicDenied: () -> Unit,
 ) {
     val inputStyle: TextStyle = MaterialTheme.typography.bodyLarge.copy(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        textDirection = textDirectionOf(input),
+        textDirection = textDirectionOf(input.text),
     )
     Row(
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Text that arrives from outside (dictation, paste, clear) puts the
-        // caret at its end, and the field scrolls to keep the caret in view —
-        // so live dictation always shows its newest words.
-        var field by remember { mutableStateOf(TextFieldValue(input, TextRange(input.length))) }
-        LaunchedEffect(input) {
-            if (field.text != input) field = TextFieldValue(input, TextRange(input.length))
-        }
+        var wasFocused by remember { mutableStateOf(false) }
         BasicTextField(
-            value = field,
-            onValueChange = {
-                field = it
-                if (it.text != input) onInputChange(it.text)
+            state = input,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            onKeyboardAction = { performDefaultAction ->
+                onSubmit()
+                performDefaultAction()
             },
             textStyle = inputStyle,
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-            maxLines = 4,
+            lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
             modifier = Modifier
                 .weight(1f)
-                .heightIn(min = 28.dp),
-            decorationBox = { innerTextField ->
+                .heightIn(min = 28.dp)
+                .onFocusChanged {
+                    if (wasFocused && !it.isFocused) onSubmit()
+                    wasFocused = it.isFocused
+                },
+            decorator = { innerTextField ->
                 Box {
-                    if (input.isEmpty()) {
+                    if (input.text.isEmpty()) {
                         Text(
                             text = stringResource(R.string.input_hint),
                             style = inputStyle,
@@ -283,19 +286,15 @@ private fun SourceInput(
 
         // Spinner while translating, clear once there's text; otherwise the
         // slot takes no room at all.
-        if (isTranslating || input.isNotEmpty()) Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+        if (isTranslating || input.text.isNotEmpty()) Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
             when {
                 isTranslating -> LoadingIndicator(
                     modifier = Modifier.size(24.dp),
                     color = MaterialTheme.colorScheme.primary,
                 )
 
-                input.isNotEmpty() -> androidx.compose.animation.AnimatedVisibility(
-                    visible = true,
-                    enter = fadeIn() + scaleIn(initialScale = 0.6f),
-                    exit = fadeOut() + scaleOut(targetScale = 0.6f),
-                ) {
-                    IconButton(onClick = onClearInput, modifier = Modifier.size(28.dp)) {
+                else -> {
+                    IconButton(onClick = input::clearText, modifier = Modifier.size(28.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = stringResource(R.string.input_clear),

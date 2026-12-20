@@ -88,10 +88,9 @@ fun VerbaApp() {
 
     BackHandler(enabled = screen != Screen.Home) { screen = Screen.Home }
 
-    val input by homeViewModel.input.collectAsStateWithLifecycle()
     val pair by homeViewModel.pair.collectAsStateWithLifecycle()
     val model by homeViewModel.model.collectAsStateWithLifecycle()
-    val translation by homeViewModel.translation.collectAsStateWithLifecycle()
+    val translation = homeViewModel.translation.collectAsStateWithLifecycle()
     val isSaved by homeViewModel.isCurrentSaved.collectAsStateWithLifecycle()
     val voiceInput by homeViewModel.voiceInput.collectAsStateWithLifecycle()
     val voiceNotice by homeViewModel.voiceNotice.collectAsStateWithLifecycle()
@@ -112,7 +111,7 @@ fun VerbaApp() {
     ) { target ->
         when (target) {
             Screen.Home -> HomeScreen(
-                input = input,
+                input = homeViewModel.input,
                 pair = pair,
                 model = model,
                 translation = translation,
@@ -125,8 +124,7 @@ fun VerbaApp() {
                 onStopRecording = homeViewModel::stopRecording,
                 onMicDenied = homeViewModel::onMicPermissionDenied,
                 onToggleSpeak = homeViewModel::toggleSpeak,
-                onInputChange = homeViewModel::onInputChange,
-                onClearInput = homeViewModel::clearInput,
+                onSubmit = homeViewModel::submit,
                 onSwapLanguages = homeViewModel::swapLanguages,
                 onRetry = homeViewModel::retry,
                 onOpenPicker = { side -> screen = Screen.Picker(side) },

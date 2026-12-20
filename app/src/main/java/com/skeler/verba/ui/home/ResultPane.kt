@@ -1,13 +1,12 @@
 package com.skeler.verba.ui.home
 
 import android.content.ClipData
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -41,7 +41,6 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.skeler.verba.R
 import com.skeler.verba.model.LanguagePair
@@ -60,7 +59,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ResultPane(
-    translation: TranslationUiState,
+    translation: State<TranslationUiState>,
     pair: LanguagePair,
     model: VerbaModel,
     isSaved: Boolean,
@@ -71,32 +70,12 @@ fun ResultPane(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val motion = MaterialTheme.motionScheme
-
-    AnimatedContent(
-        targetState = translation,
-        transitionSpec = {
-            // Arrivals rise a step and settle; departures just dissolve.
-            (slideInVertically(motion.fastSpatialSpec<IntOffset>()) { it / 14 } +
-                fadeIn(motion.fastEffectsSpec()))
-                .togetherWith(fadeOut(motion.fastEffectsSpec()))
-        },
-        contentKey = { state ->
-            when (state) {
-                is TranslationUiState.Success -> "success:${state.text}"
-                is TranslationUiState.Error -> "error:${state.error}"
-                is TranslationUiState.Loading -> "loading"
-                TranslationUiState.Empty -> "empty"
-            }
-        },
-        label = "result",
-        modifier = modifier,
-    ) { state ->
-        when (state) {
+    Box(modifier) {
+        when (val state = translation.value) {
             TranslationUiState.Empty -> EmptyState(pair)
             is TranslationUiState.Loading -> LoadingState(state, pair, model)
-            is TranslationUiState.Success -> Translation(
-                text = state.text,
+            is TranslationUiState.Answer -> Translation(
+                answer = state,
                 pair = pair,
                 isSaved = isSaved,
                 speech = speech?.takeIf { it.text == state.text },
@@ -115,7 +94,7 @@ fun ResultPane(
 
 @Composable
 private fun Translation(
-    text: String,
+    answer: TranslationUiState.Answer,
     pair: LanguagePair,
     dimmed: Boolean = false,
     isSaved: Boolean = false,
@@ -123,6 +102,7 @@ private fun Translation(
     onToggleSave: (() -> Unit)? = null,
     onToggleSpeak: ((String) -> Unit)? = null,
 ) {
+    val text = answer.text
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -138,11 +118,12 @@ private fun Translation(
         SelectionContainer {
             Text(
                 text = bidiText(text),
-                style = resultStyle(text.length),
+                // Keep type size fixed as the response grows.
+                style = resultStyle(answer.sourceLength),
                 color = MaterialTheme.colorScheme.onBackground,
             )
         }
-        if (!dimmed && onToggleSave != null && onToggleSpeak != null) {
+        if (answer.complete && !dimmed && onToggleSave != null && onToggleSpeak != null) {
             Spacer(Modifier.height(16.dp))
             ResultActions(
                 text = text,
@@ -251,7 +232,7 @@ private fun ResultActions(
                 modifier = Modifier.size(18.dp),
             )
         }
-        AnimatedVisibility(visible = notice != null, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(visible = notice != null, enter = fadeIn(tween(100)), exit = fadeOut(tween(80))) {
             Text(
                 text = stringResource(lastNotice.label),
                 style = MaterialTheme.typography.labelMedium,
@@ -295,7 +276,7 @@ private fun LoadingState(
     val previous = state.previous
     if (previous != null) {
         // Keep the last answer readable but clearly stale while the next one lands.
-        Translation(text = previous, pair = pair, dimmed = true)
+        Translation(answer = previous, pair = pair, dimmed = true)
     } else {
         Column(Modifier.fillMaxSize()) {
             Text(

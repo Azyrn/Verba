@@ -43,9 +43,10 @@ describe("existing routes", () => {
 });
 
 describe("translation transport", () => {
-  function translate(accept: string) {
+  function translate(accept: string, signal?: AbortSignal) {
     return worker.fetch(new Request("https://verba.test/", {
       method: "POST",
+      signal,
       headers: { ...auth, Accept: accept },
       body: JSON.stringify({ text: "Hello", target: "Spanish" }),
     }), env);
@@ -56,7 +57,8 @@ describe("translation transport", () => {
     const writer = writable.getWriter();
     const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(readable));
     try {
-      const response = await translate("text/event-stream");
+      const client = new AbortController();
+      const response = await translate("text/event-stream", client.signal);
       const init = upstream.mock.calls[0][1]!;
       expect(JSON.parse(String(init.body))).toMatchObject({ stream: true });
       expect(response.headers.get("Content-Type")).toContain("text/event-stream");
@@ -64,6 +66,8 @@ describe("translation transport", () => {
       const event = 'data: {"choices":[{"delta":{"content":"Hola"}}]}\n\n';
       const [first] = await Promise.all([reader.read(), writer.write(new TextEncoder().encode(event))]);
       expect(new TextDecoder().decode(first.value)).toBe(event);
+      client.abort();
+      expect(init.signal?.aborted).toBe(true);
       await writer.close();
     } finally {
       upstream.mockRestore();
